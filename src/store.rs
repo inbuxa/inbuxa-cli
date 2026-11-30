@@ -24,6 +24,7 @@ use serde_json::{Map, Value, json};
 
 use crate::client::{Client, set_error};
 use crate::error::{Error, Result};
+use crate::output::{confirm, print_json, table};
 
 const STORE_CHECK: &str = "inbuxa:StoreCheck";
 const STORE_SNAPSHOT: &str = "inbuxa:StoreSnapshot";
@@ -32,10 +33,6 @@ const BLOB_STORE_CHANGE: &str = "inbuxa:BlobStoreChange";
 /// How often a wait looks again. The server saves progress every 10 seconds;
 /// a snapshot is usually done within a few.
 const POLL: Duration = Duration::from_secs(2);
-
-macro_rules! out {
-    ($($arg:tt)*) => { writeln!(std::io::stdout(), $($arg)*)? };
-}
 
 #[derive(Subcommand)]
 pub enum StoreCommand {
@@ -523,23 +520,6 @@ fn wait(
     }
 }
 
-fn confirm(question: &str, refused: &str) -> Result<()> {
-    if !std::io::stdin().is_terminal() {
-        return Err(Error::Usage(format!(
-            "{question} Give --yes to do it without asking"
-        )));
-    }
-    eprint!("{question} [y/N] ");
-    std::io::stderr().flush()?;
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
-    if matches!(answer.trim(), "y" | "Y" | "yes") {
-        Ok(())
-    } else {
-        Err(Error::Usage(refused.into()))
-    }
-}
-
 // ── Reports ──
 
 fn report_check(check: &Map<String, Value>, as_json: bool) -> Result<()> {
@@ -978,48 +958,6 @@ fn size(bytes: u64) -> String {
     } else {
         format!("{value:.1} {}", UNITS[unit])
     }
-}
-
-fn print_json(value: &Value) -> Result<()> {
-    let mut out = std::io::stdout().lock();
-    serde_json::to_writer_pretty(&mut out, value)?;
-    writeln!(out)?;
-    Ok(())
-}
-
-fn table(heads: &[&str], rows: Vec<Vec<String>>) -> Result<()> {
-    let widths: Vec<usize> = heads
-        .iter()
-        .enumerate()
-        .map(|(n, h)| {
-            rows.iter()
-                .map(|r| r[n].chars().count())
-                .chain([h.len()])
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    let line = |cells: Vec<String>| -> Result<()> {
-        let last = cells.len() - 1;
-        let parts: Vec<String> = cells
-            .into_iter()
-            .enumerate()
-            .map(|(i, c)| {
-                if i == last {
-                    c
-                } else {
-                    format!("{c:w$}", w = widths[i])
-                }
-            })
-            .collect();
-        out!("{}", parts.join("  ").trim_end());
-        Ok(())
-    };
-    line(heads.iter().map(|h| (*h).to_owned()).collect())?;
-    for row in rows {
-        line(row)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
