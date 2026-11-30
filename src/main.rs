@@ -7,6 +7,12 @@
 //! inbuxa-cli: administer an inbuxa server from the command line, and keep
 //! its settings in a file.
 
+/// println! that hands a closed pipe (`| head`) back as an error instead of
+/// panicking. Defined before the modules so every one of them can use it.
+macro_rules! out {
+    ($($arg:tt)*) => { writeln!(std::io::stdout(), $($arg)*)? };
+}
+
 mod client;
 mod error;
 mod events;
@@ -24,12 +30,6 @@ mod verbs;
 mod version;
 
 use std::io::{IsTerminal, Write};
-
-/// println! that hands a closed pipe (`| head`) back as an error instead of
-/// panicking.
-macro_rules! out {
-    ($($arg:tt)*) => { writeln!(std::io::stdout(), $($arg)*)? };
-}
 
 use clap::{CommandFactory, Parser, Subcommand};
 use serde_json::{Map, Value, json};

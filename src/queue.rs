@@ -14,13 +14,14 @@
 //! those actions do: it reads them from the schema the server serves, the way
 //! the console does, so it follows the server rather than guessing.
 
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 
 use clap::Subcommand;
 use serde_json::{Map, Value, json};
 
 use crate::client::{Client, set_error};
 use crate::error::{Error, Result};
+use crate::output::{confirm, print_json, table};
 use crate::schema::Schema;
 
 /// The registry type (and the console view of the same name) for the queue.
@@ -29,10 +30,6 @@ const QUEUE: &str = "QueuedMessage";
 /// `list` shows at most this many by default; a queue under load can hold far
 /// more than anyone wants on a terminal. `--limit 0` lifts it.
 const DEFAULT_LIMIT: u64 = 100;
-
-macro_rules! out {
-    ($($arg:tt)*) => { writeln!(std::io::stdout(), $($arg)*)? };
-}
 
 #[derive(Subcommand)]
 pub enum QueueCommand {
@@ -496,65 +493,6 @@ fn kept_back(asked: usize, done: usize, verb: &str) -> Result<()> {
     } else {
         Ok(())
     }
-}
-
-fn confirm(question: &str, refused: &str) -> Result<()> {
-    if !std::io::stdin().is_terminal() {
-        return Err(Error::Usage(format!(
-            "{question} Give --yes to do it without asking"
-        )));
-    }
-    eprint!("{question} [y/N] ");
-    std::io::stderr().flush()?;
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
-    if matches!(answer.trim(), "y" | "Y" | "yes") {
-        Ok(())
-    } else {
-        Err(Error::Usage(refused.into()))
-    }
-}
-
-fn print_json(value: &Value) -> Result<()> {
-    let mut out = std::io::stdout().lock();
-    serde_json::to_writer_pretty(&mut out, value)?;
-    writeln!(out)?;
-    Ok(())
-}
-
-fn table(heads: &[&str], rows: Vec<Vec<String>>) -> Result<()> {
-    let widths: Vec<usize> = heads
-        .iter()
-        .enumerate()
-        .map(|(n, h)| {
-            rows.iter()
-                .map(|r| r.get(n).map_or(0, |c| c.chars().count()))
-                .chain([h.chars().count()])
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    let line = |cells: &[String]| -> Result<()> {
-        let last = cells.len().saturating_sub(1);
-        let parts: Vec<String> = cells
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                if i == last {
-                    c.clone()
-                } else {
-                    format!("{c:w$}", w = widths[i])
-                }
-            })
-            .collect();
-        out!("{}", parts.join("  ").trim_end());
-        Ok(())
-    };
-    line(&heads.iter().map(|h| (*h).to_owned()).collect::<Vec<_>>())?;
-    for row in rows {
-        line(&row)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

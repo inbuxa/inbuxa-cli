@@ -8,8 +8,12 @@
 //! other programs. The structured formats render the same JSON value the server
 //! gave; the YAML is written here, so the tool carries no YAML dependency.
 
+use std::io::{IsTerminal, Write};
+
 use clap::ValueEnum;
 use serde_json::Value;
+
+use crate::error::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 #[value(rename_all = "lower")]
@@ -165,6 +169,71 @@ fn quote(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+// ── Shared by the queue and store commands ──
+
+/// A JSON value, pretty, on stdout.
+pub fn print_json(value: &Value) -> Result<()> {
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer_pretty(&mut out, value)?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// Columns sized to their widest cell; the last column isn't padded.
+pub fn table(heads: &[&str], rows: Vec<Vec<String>>) -> Result<()> {
+    let widths: Vec<usize> = heads
+        .iter()
+        .enumerate()
+        .map(|(n, h)| {
+            rows.iter()
+                .map(|r| r.get(n).map_or(0, |c| c.chars().count()))
+                .chain([h.chars().count()])
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let line = |cells: &[String]| -> Result<()> {
+        let last = cells.len().saturating_sub(1);
+        let parts: Vec<String> = cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if i == last {
+                    c.clone()
+                } else {
+                    format!("{c:w$}", w = widths[i])
+                }
+            })
+            .collect();
+        out!("{}", parts.join("  ").trim_end());
+        Ok(())
+    };
+    line(&heads.iter().map(|h| (*h).to_owned()).collect::<Vec<_>>())?;
+    for row in rows {
+        line(&row)?;
+    }
+    Ok(())
+}
+
+/// Asks on the terminal before a change. Without a terminal it refuses and
+/// names --yes, so a script never hangs waiting for an answer.
+pub fn confirm(question: &str, refused: &str) -> Result<()> {
+    if !std::io::stdin().is_terminal() {
+        return Err(Error::Usage(format!(
+            "{question} Give --yes to do it without asking"
+        )));
+    }
+    eprint!("{question} [y/N] ");
+    std::io::stderr().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    if matches!(answer.trim(), "y" | "Y" | "yes") {
+        Ok(())
+    } else {
+        Err(Error::Usage(refused.into()))
+    }
 }
 
 #[cfg(test)]

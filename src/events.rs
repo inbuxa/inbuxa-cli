@@ -34,10 +34,6 @@ const MAX_RETRIES: u32 = 5;
 /// that ran a while and then ended is the server's 30-minute cap, not a fault.
 const SETTLED: Duration = Duration::from_secs(60);
 
-macro_rules! out {
-    ($($arg:tt)*) => { writeln!(std::io::stdout(), $($arg)*)? };
-}
-
 /// How a frame's events are shown: a line each, or a JSON object each.
 #[derive(Clone, Copy)]
 pub enum View {
