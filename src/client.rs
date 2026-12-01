@@ -274,24 +274,18 @@ impl Client {
     /// Every id of a type, a page at a time. Singletons have the one id
     /// `singleton`.
     pub fn all_ids(&self, object: &str, filter: Option<&Value>) -> Result<Vec<String>> {
-        let mut ids = Vec::new();
-        loop {
-            let mut args = json!({ "position": ids.len(), "limit": self.max_objects_in_get });
+        page_ids(self.max_objects_in_get, |position, limit| {
+            let mut args = json!({ "position": position, "limit": limit });
             if let Some(filter) = filter {
                 args["filter"] = filter.clone();
             }
             let answer = self.call(&format!("{object}/query"), args)?;
-            let page: Vec<String> = answer
+            Ok(answer
                 .get("ids")
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
-                .unwrap_or_default();
-            let done = page.len() < self.max_objects_in_get;
-            ids.extend(page);
-            if done {
-                return Ok(ids);
-            }
-        }
+                .unwrap_or_default())
+        })
     }
 
     /// The objects with these ids, in chunks the server accepts. Ids it
@@ -383,6 +377,20 @@ impl Client {
             return Err(http_error(status, &body));
         }
         Ok(response.into_body().into_reader())
+    }
+}
+
+/// Runs `query(position, limit)` page after page until a page comes back
+/// empty. A short page is not the end: the server caps a query at its own
+/// queryMaxResults, which can be lower than the maxObjectsInGet asked for.
+fn page_ids(limit: usize, mut query: impl FnMut(usize, usize) -> Result<Vec<String>>) -> Result<Vec<String>> {
+    let mut ids = Vec::new();
+    loop {
+        let page = query(ids.len(), limit)?;
+        if page.is_empty() {
+            return Ok(ids);
+        }
+        ids.extend(page);
     }
 }
 
@@ -535,6 +543,21 @@ mod tests {
             .expect("the read is still waiting on a silent connection");
         assert_eq!(lines, 5, "every ping arrives before the limit");
         assert!(error.is_some(), "a silent stream ends in an error");
+    }
+
+    #[test]
+    fn paging_goes_on_past_a_page_the_server_capped() {
+        // Twelve ids; asked for 10 at a time, the server answers at most 4.
+        let all: Vec<String> = (0..12).map(|i| i.to_string()).collect();
+        let mut calls = 0;
+        let ids = page_ids(10, |position, limit| {
+            calls += 1;
+            let end = (position + limit.min(4)).min(all.len());
+            Ok(all[position.min(end)..end].to_vec())
+        })
+        .unwrap();
+        assert_eq!(ids, all);
+        assert_eq!(calls, 4, "three pages and the empty one that ends it");
     }
 
     #[test]
