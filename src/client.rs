@@ -50,6 +50,37 @@ impl Auth {
     }
 }
 
+/// The longest a single read may wait for data, once the response has begun.
+/// It restarts with every read, so the live streams, which run for 30
+/// minutes, are not cut short: the server pings them every 30 seconds, and a
+/// stream that has said nothing for this long has dropped without a FIN
+/// (a NAT timeout, a host losing power). Without it the read waits forever
+/// and `logs`/`events` never get to reconnect.
+const READ_IDLE: Duration = Duration::from_secs(300);
+
+/// The HTTP agent every request goes through.
+fn agent(insecure: bool, read_idle: Duration) -> ureq::Agent {
+    let tls = TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(
+            std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+        )
+        .root_certs(RootCerts::PlatformVerifier)
+        .disable_verification(insecure)
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .http_status_as_error(false)
+        // /.well-known/jmap redirects to the session on the same server,
+        // and the redirect has to keep the credentials.
+        .redirect_auth_headers(RedirectAuthHeaders::SameHost)
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(300)))
+        .timeout_per_read(Some(read_idle))
+        .user_agent(format!("inbuxa-cli/{}", crate::version::shown()))
+        .build()
+        .into()
+}
+
 /// One method call's answer: its name, its arguments and its call id.
 pub type Response = (String, Value, String);
 
@@ -74,27 +105,8 @@ impl Client {
                 "{base} isn't a URL: give the server's address with http:// or https://"
             )));
         }
-        let tls = TlsConfig::builder()
-            .unversioned_rustls_crypto_provider(std::sync::Arc::new(
-                rustls::crypto::aws_lc_rs::default_provider(),
-            ))
-            .root_certs(RootCerts::PlatformVerifier)
-            .disable_verification(insecure)
-            .build();
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            // /.well-known/jmap redirects to the session on the same server,
-            // and the redirect has to keep the credentials.
-            .redirect_auth_headers(RedirectAuthHeaders::SameHost)
-            .timeout_connect(Some(Duration::from_secs(30)))
-            .timeout_recv_response(Some(Duration::from_secs(300)))
-            .user_agent(format!("inbuxa-cli/{}", crate::version::shown()))
-            .build()
-            .into();
-
         let mut client = Client {
-            agent,
+            agent: agent(insecure, READ_IDLE),
             base,
             auth,
             api_url: "/jmap".into(),
@@ -473,6 +485,56 @@ mod tests {
             max_objects_in_set: 0,
             max_calls_in_request: 0,
         }
+    }
+
+    #[test]
+    fn a_stream_that_goes_quiet_errors_instead_of_hanging() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+
+        // A server that streams five pings 100 ms apart (more in total than
+        // the read limit below, so the limit must restart on data) and then
+        // keeps the connection open without a word, as a dead link does.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf);
+            sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n")
+                .unwrap();
+            for _ in 0..5 {
+                sock.write_all(b": ping\n").unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            std::thread::sleep(Duration::from_secs(60));
+            drop(sock);
+        });
+
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let agent = agent(false, Duration::from_millis(250));
+            let response = agent.get(&format!("http://{addr}/api/live/tracing")).call();
+            let reader = BufReader::new(response.unwrap().into_body().into_reader());
+            let mut lines = 0;
+            for line in reader.lines() {
+                match line {
+                    Ok(_) => lines += 1,
+                    Err(e) => {
+                        let _ = tx.send((lines, Some(e.to_string())));
+                        return;
+                    }
+                }
+            }
+            let _ = tx.send((lines, None));
+        });
+
+        let (lines, error) = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the read is still waiting on a silent connection");
+        assert_eq!(lines, 5, "every ping arrives before the limit");
+        assert!(error.is_some(), "a silent stream ends in an error");
     }
 
     #[test]
