@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 
 use crate::client::Client;
 use crate::error::{Error, Result};
+use crate::output::printable;
 
 /// The live stream for trace events.
 const TRACING: &str = "tracing";
@@ -159,8 +160,13 @@ fn params(keywords: Option<String>, pairs: &[String]) -> Result<Vec<(String, Str
 
 // ── Rendering a trace event ──
 
-/// A log line: the time, the event, then its key=values.
+/// A log line: the time, the event, then its key=values. The values carry
+/// text from mail clients and senders, so control characters are escaped.
 fn log_line(event: &Value) -> String {
+    printable(&raw_log_line(event))
+}
+
+fn raw_log_line(event: &Value) -> String {
     let timestamp = field(event, "timestamp");
     let name = field(event, "event");
     let mut line = String::new();
@@ -352,6 +358,27 @@ mod tests {
             log_line(&event()),
             "2026-11-11T22:00:00Z  smtp.ehlo remoteIp=198.51.100.7 elapsed=12ms tls=true"
         );
+    }
+
+    #[test]
+    fn a_log_line_escapes_control_characters_from_the_server() {
+        let event = json!({
+            "event": "smtp.ehlo",
+            "timestamp": "2026-11-11T22:00:00Z",
+            "keyValues": {
+                "0": {"key": "domain", "value": {"@type": "String",
+                    "value": "\u{1b}[2K\u{1b}]0;pwned\u{7}x\nfake.line"}},
+                "1": {"key": "k\u{1b}[8m", "value": {"@type": "List", "value": {
+                    "0": {"@type": "String", "value": "\u{9b}31m"}}}},
+            },
+        });
+        let line = log_line(&event);
+        assert_eq!(
+            line,
+            "2026-11-11T22:00:00Z  smtp.ehlo \
+             domain=\\x1b[2K\\x1b]0;pwned\\x07x\\nfake.line k\\x1b[8m=[\\x9b31m]"
+        );
+        assert!(!line.chars().any(char::is_control));
     }
 
     #[test]

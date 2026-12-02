@@ -159,15 +159,37 @@ fn quote(s: &str) -> String {
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            c if c.is_control() && (c as u32) < 0x100 => out.push_str(&format!("\\x{:02x}", c as u32)),
-            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
+            c => push_escaped(&mut out, c),
         }
     }
     out.push('"');
+    out
+}
+
+/// Pushes `c`, or its escape when it's a control character: `\n`, `\t` and
+/// `\r` by name, other C0 and C1 controls and DEL as `\xNN`.
+fn push_escaped(out: &mut String, c: char) {
+    match c {
+        '\n' => out.push_str("\\n"),
+        '\t' => out.push_str("\\t"),
+        '\r' => out.push_str("\\r"),
+        c if c.is_control() && (c as u32) < 0x100 => out.push_str(&format!("\\x{:02x}", c as u32)),
+        c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+        c => out.push(c),
+    }
+}
+
+/// Text from the server as it may go to a terminal: every control character
+/// escaped as in YAML, so a value can't move the cursor, change colours, set
+/// the window title or start a new line. Everything else is unchanged.
+pub fn printable(s: &str) -> String {
+    if !s.chars().any(char::is_control) {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        push_escaped(&mut out, c);
+    }
     out
 }
 
@@ -181,8 +203,20 @@ pub fn print_json(value: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Columns sized to their widest cell; the last column isn't padded.
+/// Columns sized to their widest cell; the last column isn't padded. Cells
+/// hold server data, so their control characters are escaped.
 pub fn table(heads: &[&str], rows: Vec<Vec<String>>) -> Result<()> {
+    for line in table_lines(heads, rows) {
+        out!("{line}");
+    }
+    Ok(())
+}
+
+fn table_lines(heads: &[&str], rows: Vec<Vec<String>>) -> Vec<String> {
+    let rows: Vec<Vec<String>> = rows
+        .into_iter()
+        .map(|row| row.iter().map(|c| printable(c)).collect())
+        .collect();
     let widths: Vec<usize> = heads
         .iter()
         .enumerate()
@@ -194,7 +228,7 @@ pub fn table(heads: &[&str], rows: Vec<Vec<String>>) -> Result<()> {
                 .unwrap_or(0)
         })
         .collect();
-    let line = |cells: &[String]| -> Result<()> {
+    let line = |cells: &[String]| -> String {
         let last = cells.len().saturating_sub(1);
         let parts: Vec<String> = cells
             .iter()
@@ -207,14 +241,11 @@ pub fn table(heads: &[&str], rows: Vec<Vec<String>>) -> Result<()> {
                 }
             })
             .collect();
-        out!("{}", parts.join("  ").trim_end());
-        Ok(())
+        parts.join("  ").trim_end().to_owned()
     };
-    line(&heads.iter().map(|h| (*h).to_owned()).collect::<Vec<_>>())?;
-    for row in rows {
-        line(&row)?;
-    }
-    Ok(())
+    std::iter::once(line(&heads.iter().map(|h| (*h).to_owned()).collect::<Vec<_>>()))
+        .chain(rows.iter().map(|row| line(row)))
+        .collect()
 }
 
 /// Asks on the terminal before a change. Without a terminal it refuses and
@@ -267,6 +298,31 @@ mod tests {
     #[test]
     fn control_characters_are_escaped() {
         assert_eq!(scalar(&json!("a\nb\tc")), "\"a\\nb\\tc\"");
+    }
+
+    #[test]
+    fn printable_escapes_every_control_character() {
+        assert_eq!(printable("mail.example.com"), "mail.example.com");
+        assert_eq!(printable("caf\u{e9} \\path"), "caf\u{e9} \\path");
+        assert_eq!(printable("\x1b[31mred"), "\\x1b[31mred");
+        assert_eq!(
+            printable("a\nb\tc\rd\x07e\x7ff\u{9b}g"),
+            "a\\nb\\tc\\rd\\x07e\\x7ff\\x9bg"
+        );
+        assert_eq!(
+            printable("\x1b]0;title\x07\x1b]52;c;SGVsbG8=\x07"),
+            "\\x1b]0;title\\x07\\x1b]52;c;SGVsbG8=\\x07"
+        );
+    }
+
+    #[test]
+    fn table_cells_are_printable() {
+        let lines = table_lines(
+            &["ID", "RECIPIENTS"],
+            vec![vec!["a1".into(), "\x1b[2Jx@example.com\nfake row".into()]],
+        );
+        assert_eq!(lines[1], "a1  \\x1b[2Jx@example.com\\nfake row");
+        assert!(lines.iter().all(|l| !l.chars().any(char::is_control)));
     }
 
     #[test]

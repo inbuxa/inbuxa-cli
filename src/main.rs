@@ -643,7 +643,12 @@ fn table(schema: &Schema, object: &str, items: &[Map<String, Value>]) -> Result<
     }
     let rows: Vec<Vec<String>> = items
         .iter()
-        .map(|i| columns.iter().map(|c| cell(i.get(c))).collect())
+        .map(|i| {
+            columns
+                .iter()
+                .map(|c| output::printable(&cell(i.get(c))))
+                .collect()
+        })
         .collect();
     let widths: Vec<usize> = columns
         .iter()
