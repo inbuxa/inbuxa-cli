@@ -4,6 +4,22 @@ Versions follow the inbuxa suite: a series (`27.1`), its patches (`27.1.3`)
 and release candidates before a series ships (`27.1-rc.1`). The tag is the
 version with a `v`. Releases before 27.1 were dated.
 
+## [27.1-rc.4]
+
+Fixes from the 27.1 freeze review.
+
+- `logs` and every table (`queue list`, listed objects) escape control
+  characters in text from the server, as the YAML output already did.
+  (#27)
+- Listing, `snapshot`, `apply` and `queue list --limit 0` page until the
+  server returns an empty page, so no ids are dropped when the server's
+  query limit is below its get limit. (#24)
+- A read that stays silent for five minutes fails instead of hanging, so
+  `logs` and `events` reconnect after a connection dies without closing.
+  (#22)
+- Dependency updates: url 2.5.9 (RUSTSEC-2026-0592), cookie 0.18.3
+  (RUSTSEC-2026-0594), and one copy of base64. (#19, #26)
+
 ## [27.1-rc.3]
 
 Seeing and steering the server: the outbound queue, a live trace, DNS records,
