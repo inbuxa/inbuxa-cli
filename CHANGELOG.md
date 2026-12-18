@@ -4,6 +4,10 @@ Versions follow the inbuxa suite: a series (`27.1`), its patches (`27.1.3`)
 and release candidates before a series ships (`27.1-rc.1`). The tag is the
 version with a `v`. Releases before 27.1 were dated.
 
+## [27.1-rc.5]
+
+- Dependency update: serde_json 1.0.157. (#31)
+
 ## [27.1-rc.4]
 
 Fixes from the 27.1 freeze review.
