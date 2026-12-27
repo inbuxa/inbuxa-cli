@@ -4,6 +4,24 @@ Versions follow the inbuxa suite: a series (`27.1`), its patches (`27.1.3`)
 and release candidates before a series ships (`27.1-rc.1`). The tag is the
 version with a `v`. Releases before 27.1 were dated.
 
+## [27.1]
+
+The first release of the 27.1 series: 27.1-rc.5 with only the version
+changed. New since 2026.10.26:
+
+- `store`: check the server's store, take snapshots, and move the blob store
+  to a new place.
+- `queue` steers the outbound mail queue, and `events` follows the server's
+  live trace.
+- `dns <domain>` prints a domain's DNS records as a zone file.
+- Short forms for the common changes: `domain add`, `account add`,
+  `account set-password`, `account add-alias` and `group add`.
+- `-o json|yaml|table`, a shared profile for the server's address and API
+  key, shell completions and a man page.
+- `SHA256SUMS` is signed with minisign.
+
+Every change is under the 27.1 release candidates in CHANGELOG.md.
+
 ## [27.1-rc.5]
 
 - Dependency update: serde_json 1.0.157. (#31)

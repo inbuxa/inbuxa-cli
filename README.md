@@ -166,8 +166,8 @@ property.
 ## The store
 
 The server's store check, store snapshots and blob store changes (server
-27.1-rc.16 or 2026.11.9.1 and later; docs.inbuxa.org, *Checking the store,
-snapshots, and moving blobs*). They need the matching permissions:
+2026.11.9.1 and later; docs.inbuxa.org, *Checking the store, snapshots, and
+moving blobs*). They need the matching permissions:
 `sysStoreCheck`, `sysStoreSnapshot` and `sysBlobStoreChange`.
 
 | Command | Does |
@@ -200,7 +200,7 @@ A refusal (another data store than RocksDB, a blob store change that isn't
 settled, one already being taken) exits 4 with the server's reason.
 
 Moving the blob store with as little reading through as possible (server
-27.1-rc.18 and later): plan the change with the new store's settings, as
+27.1 and later): plan the change with the new store's settings, as
 `x:BlobStore` takes them, copy it ahead while the old store is still in use,
 and apply it. When each node restarts on the new setting, the plan becomes
 the change, and a last copy picks up what was written in between.
@@ -215,7 +215,7 @@ The file holds credentials, so keep it out of version control and delete
 it after.
 
 Once a change is settled, the old store still has a copy of every blob it
-held (server 27.1-rc.19 and later keep it so it can be cleaned up). Backups
+held (server 27.1 and later keep it so it can be cleaned up). Backups
 of the data store taken before the change read their blobs from it, so
 clean it up once those backups have aged out. Preview first:
 
